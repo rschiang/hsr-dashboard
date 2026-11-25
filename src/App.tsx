@@ -277,7 +277,7 @@ const CP_COLORS: Record<(typeof CVSR_PACKAGES)[number], string> = {
   CP4: 'var(--cp4)',
 };
 
-const TRACK_ARIA_LABEL = 'Track installed: zero miles. The 2026 Final Business Plan reports Track and Systems design and construction for the 119-mile Central Valley Segment as not started, and the Central Valley Status Report track and system installation forecast, updated September 1, 2026, starts track laying after mobilization in the fourth quarter of 2026. No installed-track mileage is published for any month.';
+const TRACK_ARIA_LABEL = 'Track installed: zero miles. The 2026 Final Business Plan reports Track and Systems design and construction for the 119-mile Central Valley Segment as not started, and the Central Valley Status Report track and system installation forecast, updated November 13, 2026, starts track laying in the fourth quarter of 2026 after mobilization in the third. No installed-track mileage is published for any month.';
 
 /**
  * The rail reads each published CVSR metric at program level: a value the report
@@ -333,7 +333,7 @@ function MetricRail({
         label="Track installed"
         value="0"
         unit="mi"
-        chip={<>Laying 2027 <SourceLink sourceId="cvsr_2026_10" page="p. 11" /></>}
+        chip={<>Laying Q4 2026 <SourceLink sourceId="cvsr_2026_11" page="p. 11" /></>}
         series={trackSeries}
         selectedIndex={null}
         ariaLabel={TRACK_ARIA_LABEL}

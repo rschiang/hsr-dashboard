@@ -73,7 +73,7 @@ const REGISTRY = {
     title: 'Central Valley Status Reports',
     publisher: 'California High-Speed Rail Authority, Finance & Audit Committee',
     url: 'https://hsr.ca.gov/about/board-of-directors/finance-audit-committee/',
-    accessed: '2026-10-25',
+    accessed: '2026-11-25',
     note: 'Monthly series published with the committee’s meeting materials; the dashboard keys each report by its data month. Reports that carry a specific figure cited on this page are listed below.',
   },
   cvsr_2020_03: {
@@ -132,6 +132,13 @@ const REGISTRY = {
     date: '2026-08-01',
     publisher: 'California High-Speed Rail Authority',
     url: 'https://hsr.ca.gov/wp-content/uploads/2026/10/FA-Central-Valley-Status-Report-October-2026-A11Y.pdf',
+  },
+  cvsr_2026_11: {
+    partOf: 'cvsr',
+    title: 'Central Valley Status Report, November 2026 (data through September 30, 2026)',
+    date: '2026-09-01',
+    publisher: 'California High-Speed Rail Authority',
+    url: 'https://hsr.ca.gov/wp-content/uploads/2026/11/FA-Central-Valley-Status-Report-November-2026-A11Y.pdf',
   },
 
   sb1029_2017: {

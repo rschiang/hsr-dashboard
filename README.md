@@ -26,7 +26,7 @@ A date scrubber replays the available history. The strip can use either physical
 - Distance-proportional and difficulty-proportional strip widths.
 - Linked hover and selection between the strip chart and map.
 
-ROW and utilities remain at construction-package granularity and are never painted onto individual miles. Since the March-2026-data report, the CVSR also publishes per-row structure and guideway progress; the dashboard reads those rows as segment-level numeric observations. From the October-2026 report (August 2026 data) the Authority publishes those rows as charts without the completed/underway split or schedule dates; that month's rows are transcribed by hand in `TRANSCRIBED_ROWS` (`scripts/fetch-cvsr.ts`) and checked at ingest against the package counts the same report prints.
+ROW and utilities remain at construction-package granularity and are never painted onto individual miles. Since the March-2026-data report, the CVSR also publishes per-row structure and guideway progress; the dashboard reads those rows as segment-level numeric observations. From the October-2026 report (August 2026 data) the Authority publishes those rows as charts without the completed/underway split or schedule dates; the rows of each such data month (August and September 2026 so far) are transcribed by hand in `TRANSCRIBED_ROWS` (`scripts/fetch-cvsr.ts`) and checked at ingest against the package counts the same report prints.
 
 CVSR row tables are numeric Authority observations and can supply a published percentage. News releases and narrative CVSR quotes remain categorical evidence: they can resolve a named structure to under construction or structure complete but never manufacture a missing percentage.
 
@@ -52,7 +52,7 @@ Reviewed CVSR row pairings live in [`src/data/cvsr-row-crosswalk.ts`](src/data/c
 
 | Tier | Meaning | Resolution |
 |---|---|---|
-| 1 | Observed metrics parsed from monthly Central Valley Status Reports | Package metrics for all 90 months; per-segment observations for six reports: June 2026 (March 2026 data, 78 segments), June 24, 2026 (April 2026 data, 98 segments), July 2026 (May 2026 data, 98 segments), August 2026 (June 2026 data, 98 segments), September 2026 (July 2026 data, 98 segments), and October 2026 (August 2026 data, 98 segments, hand-transcribed); the same reports carry rows for 43 named structures (25 in the March data) |
+| 1 | Observed metrics parsed from monthly Central Valley Status Reports | Package metrics for all 91 months; per-segment observations for seven reports: June 2026 (March 2026 data, 78 segments), June 24, 2026 (April 2026 data, 98 segments), July 2026 (May 2026 data, 98 segments), August 2026 (June 2026 data, 98 segments), September 2026 (July 2026 data, 98 segments), October 2026 (August 2026 data, 98 segments, hand-transcribed), and November 2026 (September 2026 data, 98 segments, hand-transcribed); the same reports carry rows for 43 named structures (25 in the March data) |
 | 2 | The BuildHSR ArcGIS progress layer's present state, dated by the layer's own last edit | Only the segments no CVSR row covers |
 
 **CVSR is the replay spine.** This is a ten-year program and monthly granularity sits comfortably against it. The status reports are the stable record: a published data month, a fixed PDF that can be re-read years later, and a correction trail when the Authority restates a figure. ArcGIS is realtime and therefore volatile — it can regress or blank out between reads, and none of it is archived. Every ArcGIS value is dated by the layer's last edit, never by the poll: a poll proves the server answered, not that the Authority reviewed a status.
@@ -128,7 +128,7 @@ The parser keys snapshots by the report's **data month**, not its publication mo
 
 `npm run ingest:cvsr` is the incremental path CI uses. It discovers reports published in the last 180 days, downloads one that is new, and merges it into `data/raw/cvsr/parsed-snapshots.json` without rebuilding from the local corpus, so no PDFs are needed on the runner. Add `-- --file <name>` to merge a report already sitting in `data/raw/cvsr/`. A PDF that a CI run downloaded is attached to the run as the `cvsr-report` artifact; archive it into the local corpus.
 
-`data/raw/cvsr/parsed-snapshots.json` and `public/data/history.json` carry an explicit inventory from March 2019 through August 2026. It distinguishes reports not downloaded, reports not located, metrics the source did not publish, and parser failures. Missing months are not filled from later or earlier reports; the dashboard labels the gap and links the exact report when known.
+`data/raw/cvsr/parsed-snapshots.json` and `public/data/history.json` carry an explicit inventory from March 2019 through September 2026. It distinguishes reports not downloaded, reports not located, metrics the source did not publish, and parser failures. Missing months are not filled from later or earlier reports; the dashboard labels the gap and links the exact report when known.
 
 ### Monthly checklist
 

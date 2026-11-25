@@ -64,13 +64,14 @@ export function NotesList({ gaps, revisions, overlapMiles }: {
         <li>
           <b>Per-location rows.</b> Through the September-2026 report the Authority published
           per-location progress as <i>Underway</i>/<i>Completed</i> tables carrying schedule dates.
-          The October-2026 report replaced them with charts labelled <i>Location -- Percentage
-          Complete</i>, which publish neither the completed/underway split nor the dates. The
-          August-2026-data rows here are therefore transcribed by hand: percentages and spans from
-          that report, the split and schedule months carried from the September report and changed
-          only where the October report’s notes announce a completion, checked against the package
-          counts the same report prints. <SourceLink sourceId="cvsr_2026_09" />{' '}
-          <SourceLink sourceId="cvsr_2026_10" />
+          Since the October-2026 report it publishes charts labelled <i>Location -- Percentage
+          Complete</i> instead, which carry neither the completed/underway split nor the dates. The
+          rows from the August-2026 data on are therefore transcribed by hand: percentages and spans
+          from each report, the split and schedule months carried from the September report and
+          changed only where a later report’s notes announce a completion or a row reaches 100%,
+          checked against the package counts the same report prints.{' '}
+          <SourceLink sourceId="cvsr_2026_09" /> <SourceLink sourceId="cvsr_2026_10" />{' '}
+          <SourceLink sourceId="cvsr_2026_11" />
         </li>
         <li>
           <b>Granularity matters.</b> ROW and utility progress are reported by construction package,
@@ -84,9 +85,9 @@ export function NotesList({ gaps, revisions, overlapMiles }: {
           completion the Authority has announced since: a dated announcement turns a structure
           complete until a report covering that month is published, and then the report
           controls. <SourceLink sourceId="hsr_hanford_2026" /> The report counts a structure
-          complete at substantial completion, so its count runs ahead of the news releases’: 70 of
-          92 in the August-2026 data against 66 announced on October 7,
-          2026. <SourceLink sourceId="cvsr_2026_10" page="p. 6" />{' '}
+          complete at substantial completion, so its count runs ahead of the news releases’: 73 of
+          92 in the September-2026 data against 66 announced on October 7,
+          2026. <SourceLink sourceId="cvsr_2026_11" page="p. 6" />{' '}
           <SourceLink sourceId="hsr_four_structures_2026" /> Named structures show the newest of
           three sources: an announcement, the status report’s row, or the ArcGIS layer, which is
           dated by the Authority’s last edit and not by when this page polled
@@ -99,24 +100,25 @@ export function NotesList({ gaps, revisions, overlapMiles }: {
           the start behind the southern railhead: with that railhead ready, deliveries of rail,
           concrete ties and ballast can begin and the track-laying phase can
           commence <SourceLink sourceId="bp2026_milestones" />. The report does publish a quarterly
-          forecast — mobilization at the southern railhead through the fourth quarter of 2026, then
-          track laying running north from CP4 into 2029 — but no installed-track mileage for any
-          month, so the block shows a bare zero over a dashed baseline rather than a reported
-          trend. <SourceLink sourceId="cvsr_2026_10" page="p. 11" />
+          forecast — mobilization at the southern railhead in the third quarter of 2026, then track
+          laying starting there in the fourth quarter and running north from CP4 into 2029 — but no
+          installed-track mileage for any month, so the block shows a bare zero over a dashed
+          baseline rather than a reported
+          trend. <SourceLink sourceId="cvsr_2026_11" page="p. 11" />
         </li>
         <li>
           <b>Right-of-way delivered.</b> The CVSR counts parcels the Authority has handed to the
           design-builder — the contractor joint venture building that package — which is what the
           rail charts. Delivery reached all 2,288 parcels in the April-2026 data month and has not
           moved since; the report calls it a program
-          milestone. <SourceLink sourceId="cvsr_2026_06_24" /> <SourceLink sourceId="cvsr_2026_10" page="p. 10" />
+          milestone. <SourceLink sourceId="cvsr_2026_06_24" /> <SourceLink sourceId="cvsr_2026_11" page="p. 3" />
           The Authority also publishes a separate acquisition count, last reported for the 2021-03
           data month, and a railroad-parcel series in its own table: 105 of 183 parcels acquired as
           of March 9, 2020 in the January-2020-data
           report <SourceLink sourceId="cvsr_2020_03" />, and 164 of 176 railroad parcels delivered,
-          unchanged through the August-2026 data month, where the report records none delivered that
-          month and says the remainder are not needed to build the
-          guideway. <SourceLink sourceId="cvsr_2026_10" page="p. 10" /> Neither is charted here, and
+          unchanged through the September-2026 data month, where the report records none delivered
+          that month and says the remainder are not needed to build the
+          guideway. <SourceLink sourceId="cvsr_2026_11" page="pp. 3, 10" /> Neither is charted here, and
           the acquisition and delivery counts are not one series.
         </li>
         {gaps.length > 0 && (
