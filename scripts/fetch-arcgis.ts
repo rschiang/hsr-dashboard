@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { sameArcgisPayload } from './lib/arcgis-payload';
+import { USER_AGENT } from './lib/user-agent';
 
 const ROOT = 'https://services3.arcgis.com/rGGp0aiv6Rf11t2H/arcgis/rest/services';
-const USER_AGENT = 'hsr-dashboard/1.0 (public-data-pipeline)';
 const METADATA = 'data/raw/arcgis/fetch-metadata.json';
 
 type Target = { name: string; path: string; params: Record<string, string> };

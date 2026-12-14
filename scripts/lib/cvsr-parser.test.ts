@@ -3,8 +3,10 @@ import test from 'node:test';
 import type { Snapshot } from '../../src/data/types';
 import { PARSE_FAILURE_PREFIX, buildCvsrInventory, ingestedReportFiles } from './cvsr-inventory';
 import {
+  chartRowKey,
   derivePinnedParcels,
   normalizeDataMonth,
+  parseChartRowProgress,
   parseDataMonth,
   parseParcelAcquisitionAudit,
   parseParcelAcquisitionPair,
@@ -16,7 +18,11 @@ import {
   parseUtilityPair,
   parseUtilityTypeStatusPair,
   validateCountPair,
+  type CvsrRowSchedule,
 } from './cvsr-parser';
+
+const DECEMBER_PROGRAM_LINE =
+  '• Milestone (Achieved): April 30, 2026. All required (2,288 of 2,288) parcels have been delivered for Construction Package 1–4 guideway construction.';
 
 test('normalizes named and ISO data months without date-parser timezone ambiguity', () => {
   assert.equal(normalizeDataMonth('August 2020'), '2020-08');
@@ -681,6 +687,11 @@ test('reads a program parcel total only from the sentence that publishes it', ()
     parseProgramParcelDelivery('CP 1 1,069 901 168\nCP 2-3 1,000 754 246\nCP 4 237 182 55'),
     null,
   );
+  assert.deepEqual(parseProgramParcelDelivery(DECEMBER_PROGRAM_LINE), { delivered: 2288, total: 2288 });
+  assert.equal(
+    parseProgramParcelDelivery('All required (2,288 of 2,288) parcels have been delivered; 164 of 176 railroad parcels remain.'),
+    null,
+  );
 });
 
 test('keys July guideway rows on the bare label while the quote keeps the published span', () => {
@@ -743,6 +754,144 @@ test('pins the package parcel split from the program total for any report from M
   assert.equal(derivePinnedParcels(text, '2026-04', 'r.pdf', none), null);
   const own = { CP1: { parcelsTotal: 1 }, 'CP2-3': { parcelsTotal: 2 }, CP4: { parcelsTotal: 3 } };
   assert.equal(derivePinnedParcels(text, '2026-07', 'r.pdf', own), null);
+  const december = derivePinnedParcels(DECEMBER_PROGRAM_LINE, '2026-10', 'r.pdf', none)?.detail ?? '';
+  assert.match(december, /"All required \(2,288 of 2,288\) parcels have been delivered"/);
+  assert.match(december, /data through October 2026/);
+});
+
+const CHART_FIXTURE = `
+    CP 1 – Construction Progress: Guideway Miles Madera to Fresno
+    ● Substantially completed guideway miles may not show as 100% complete if minor closeout items remain.
+    Total Miles: 32 Complete: 14 (44%) Underway: 16 (50%) Not Started: 2 (06%)
+    Old Strip to Ave 12 (1.49 Miles) -- 99%
+    HST Guideway (3.40 Miles) -- 95%
+    Location -- Percentage Completed
+    -- 18 of 33 --
+    CP 2-3 – Construction Progress: Structures from Fresno to Tulare/Kern County line
+    Kings River -- 93%
+    Dutch John Cut -- 100%
+    Location -- Percentage Complete
+    -- 26 of 33 --
+    CP 2-3 – Construction Progress: Structures from Fresno to Tulare/Kern County line (continued)
+    ● Substantially completed (greater than 85%) structures may not show as 100% complete.
+    □ The following structures are the exception: Kings River,
+    and Mt. View.
+    Mt. View -- 90%
+    Alpaugh Bridge -- 85%
+    Houston Ave -- 90%
+    Hanford Viaduct -- 96%
+    -- 27 of 33 --
+    CP 2-3 – Construction Progress: Guideway Miles from Fresno to Tulare/Kern County line
+    ● Completed total (65) includes appox. 3.6 miles of Type 1 structures/viaducts.
+    Ave 24 to Project Finish (2.21 Miles) -- 100%
+  `;
+
+function chartRegister(): Map<string, CvsrRowSchedule> {
+  const entry = (
+    table: CvsrRowSchedule['table'],
+    start: string,
+    finish: string,
+    footnote: CvsrRowSchedule['footnote'] = null,
+  ): CvsrRowSchedule => ({ table, start, finish, footnote });
+  return new Map([
+    [chartRowKey('CP1', 'guideway', 'Old Strip to Ave 12'), entry('completed', '2018-09', '2019-09')],
+    [chartRowKey('CP1', 'guideway', 'HST Guideway'), entry('underway', '2021-08', '2026-09')],
+    [chartRowKey('CP2-3', 'structure', 'Kings River'), entry('underway', '2020-11', '2026-09')],
+    [chartRowKey('CP2-3', 'structure', 'Dutch John Cut'), entry('underway', '2023-08', '2026-09')],
+    [chartRowKey('CP2-3', 'structure', 'Mt. View'), entry('underway', '2022-12', '2026-12')],
+    [chartRowKey('CP2-3', 'structure', 'Alpaugh Bridge'), entry('underway', '2024-10', '2026-10')],
+    [chartRowKey('CP2-3', 'structure', 'Houston Ave'), entry('underway', '2025-12', '2026-12')],
+    [chartRowKey('CP2-3', 'structure', 'Hanford Viaduct'), entry('underway', '2019-11', '2026-09')],
+    [
+      chartRowKey('CP2-3', 'guideway', 'Ave 24 to Project Finish'),
+      entry('completed', '2020-11', '2026-05', 'substantially_complete'),
+    ],
+  ]);
+}
+
+const CHART_COMPLETIONS = { [chartRowKey('CP2-3', 'structure', 'Hanford Viaduct')]: '2026-10' };
+
+test('reads chart rows by the rule the report prints', () => {
+  const parsed = parseChartRowProgress(CHART_FIXTURE, '2026-10', 'r.pdf', chartRegister(), CHART_COMPLETIONS);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.rows.map((row) => row.location), [
+    'Old Strip to Ave 12',
+    'HST Guideway',
+    'Kings River',
+    'Dutch John Cut',
+    'Mt. View',
+    'Alpaugh Bridge',
+    'Houston Ave',
+    'Hanford Viaduct',
+    'Ave 24 to Project Finish',
+  ]);
+  const row = (location: string) => parsed.rows.find((entry) => entry.location === location)!;
+  // The register already holds it complete, and CP 1 prints no threshold.
+  assert.equal(row('Old Strip to Ave 12').table, 'completed');
+  assert.equal(row('Old Strip to Ave 12').finish, '2019-09');
+  assert.equal(row('HST Guideway').table, 'underway');
+  // Named exceptions, one from a wrapped line and one with an interior period.
+  assert.equal(row('Kings River').table, 'underway');
+  assert.equal(row('Mt. View').table, 'underway');
+  // 85% is not greater than 85%.
+  assert.equal(row('Alpaugh Bridge').table, 'underway');
+  assert.equal(row('Dutch John Cut').table, 'completed');
+  assert.equal(row('Dutch John Cut').footnote, null);
+  assert.equal(row('Dutch John Cut').completionUndated, true);
+  assert.equal(row('Dutch John Cut').finish, '2026-09');
+  assert.equal(row('Houston Ave').table, 'completed');
+  assert.equal(row('Houston Ave').footnote, 'substantially_complete');
+  assert.equal(row('Houston Ave').completionUndated, true);
+  assert.equal(row('Houston Ave').finish, '2026-12');
+  assert.equal(row('Hanford Viaduct').table, 'completed');
+  assert.equal(row('Hanford Viaduct').footnote, 'substantially_complete');
+  assert.equal(row('Hanford Viaduct').finish, '2026-10');
+  assert.equal(row('Hanford Viaduct').completionUndated, undefined);
+  assert.equal(row('Hanford Viaduct').quote, 'Hanford Viaduct -- 96%');
+  assert.equal(row('Ave 24 to Project Finish').footnote, 'substantially_complete');
+  assert.equal(row('Ave 24 to Project Finish').quote, 'Ave 24 to Project Finish (2.21 Miles) -- 100%');
+  assert.deepEqual(parsed.viaductMiles, { 'CP2-3': 3.6 });
+
+  // A completion month after the data month does not date the row yet.
+  const earlier = parseChartRowProgress(CHART_FIXTURE, '2026-09', 'r.pdf', chartRegister(), CHART_COMPLETIONS);
+  const hanford = earlier?.rows.find((entry) => entry.location === 'Hanford Viaduct');
+  assert.equal(hanford?.completionUndated, true);
+  assert.equal(hanford?.finish, '2026-09');
+});
+
+test('refuses chart rows that do not reconcile with the register', () => {
+  const july2026 = `
+    CP 2-3 – Construction Progress
+    Guideways - Underway
+    Peach Ave to Elkhorn Ave (1.86 Miles) Aug-18 Jun-26 93% 0%
+    Guideways - Completed
+    Fowler Ave to Davis Ave (1.35 Miles)1 Aug-18 Jun-26 95% 1%
+  `;
+  assert.equal(parseChartRowProgress(july2026, '2026-07', 'r.pdf', chartRegister(), CHART_COMPLETIONS), null);
+
+  const lacking = chartRegister();
+  lacking.delete(chartRowKey('CP2-3', 'structure', 'Houston Ave'));
+  assert.throws(
+    () => parseChartRowProgress(CHART_FIXTURE, '2026-10', 'r.pdf', lacking, CHART_COMPLETIONS),
+    /not in the schedule register/,
+  );
+
+  const extra = chartRegister();
+  extra.set(chartRowKey('CP4', 'structure', 'Elsewhere'), { table: 'underway', footnote: null });
+  assert.throws(
+    () => parseChartRowProgress(CHART_FIXTURE, '2026-10', 'r.pdf', extra, CHART_COMPLETIONS),
+    /missing from the charts/,
+  );
+
+  const misspelled = CHART_FIXTURE.replace(
+    /□ The following structures are the exception: Kings River,\n\s*and Mt\. View\./,
+    '□ The following structures are the exception: Kings Rivr.',
+  );
+  assert.notEqual(misspelled, CHART_FIXTURE);
+  assert.throws(
+    () => parseChartRowProgress(misspelled, '2026-10', 'r.pdf', chartRegister(), CHART_COMPLETIONS),
+    /name no chart row/,
+  );
 });
 
 test('refuses to pin a parcel split that the report contradicts or only partly publishes', () => {

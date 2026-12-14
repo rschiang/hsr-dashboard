@@ -16,8 +16,10 @@ import type {
 } from '../src/data/types';
 import {
   CVSR_PACKAGES,
+  chartRowKey,
   derivePinnedParcels,
   normalizeCvsrText,
+  parseChartRowProgress,
   parseDataMonth,
   parseParcelAcquisitionAudit,
   parseParcelAcquisitionPair,
@@ -31,6 +33,7 @@ import {
   type CvsrPackage,
   type CvsrRowKind,
   type CvsrRowProgress,
+  type CvsrRowSchedule,
   type CvsrRowTable,
 } from './lib/cvsr-parser';
 import {
@@ -43,7 +46,8 @@ import {
   type ReviewedCvsrReport,
   type ReviewedCvsrRevision,
 } from './lib/cvsr-inventory';
-import { assertPdfResponse } from './lib/cvsr-download';
+import { assertPdfResponse, reportFileFromUrl } from './lib/cvsr-download';
+import { USER_AGENT } from './lib/user-agent';
 
 const DIRECTORY = 'data/raw/cvsr';
 const MANIFEST = `${DIRECTORY}/MANIFEST.md`;
@@ -53,7 +57,6 @@ const CURRENT_INDEX = 'https://hsr.ca.gov/about/board-of-directors/finance-audit
 const CVSR_CANDIDATE = /CVSR|Central[_ -]Valley[_ -]Status[_ -](?:Report|Update)/i;
 /** Prefix probed and hashed to prove a remote PDF is byte-identical to the local copy. */
 const PREFIX_BYTES = 262144;
-const USER_AGENT = 'hsr-dashboard/1.0 (+https://github.com/rschiang/hsr-dashboard)';
 const REQUEST_INTERVAL_MS = 1000;
 /**
  * Gaps waited out when the host answers a PDF request with HTML. It throttles well before
@@ -479,6 +482,12 @@ type TranscribedReport = {
 // rows by 2.07 mi for the same reason. The Gantt bars corroborate the carried starts (58
 // of 84 to the month, 25 one month out) but their forecast tails run past the published
 // finishes, so the geometry is a check, not a source.
+// Frozen: the two blocks below are the reviewed record of the August and September 2026
+// data months. Later chart-format reports are not transcribed. `parseChartRowProgress`
+// reads their rows, with the November block as its schedule register
+// (`CHART_ROW_SCHEDULE`). The split is reproducible after all: the reports print
+// `greater than 85%` with named exceptions on their CP 2-3 pages, and that printed rule
+// gives the October block's structure counts and every row of the November block.
 const TRANSCRIBED_ROWS: Record<string, TranscribedReport> = {
   'FA-Central-Valley-Status-Report-October-2026-A11Y.pdf': {
     viaductMiles: { 'CP2-3': 3.6 },
@@ -879,17 +888,45 @@ function assertTranscribedRows(
     const structures = cpRows.filter((row) => row.kind === 'structure');
     const complete = structures.filter((row) => row.table === 'completed').length;
     if (complete !== metrics.structuresComplete || structures.length !== metrics.structuresTotal) {
-      throw new Error(`${reportFile}: ${cp} transcribes ${complete} of ${structures.length} structures complete against the ${metrics.structuresComplete} of ${metrics.structuresTotal} the report publishes`);
+      throw new Error(`${reportFile}: ${cp} rows give ${complete} of ${structures.length} structures complete against the ${metrics.structuresComplete} of ${metrics.structuresTotal} the report publishes`);
     }
     const miles = cpRows
       .filter((row) => row.kind === 'guideway')
       .reduce((sum, row) => sum + (Number(/\((\d+(?:\.\d+)?) Miles?\)/.exec(row.quote)?.[1]) || 0), 0)
       + (viaductMiles[cp] ?? 0);
     if (Math.abs(miles - metrics.guidewayMilesTotal) > 0.5) {
-      throw new Error(`${reportFile}: ${cp} transcribes ${miles.toFixed(2)} guideway miles against the ${metrics.guidewayMilesTotal} the report publishes`);
+      throw new Error(`${reportFile}: ${cp} rows give ${miles.toFixed(2)} guideway miles against the ${metrics.guidewayMilesTotal} the report publishes`);
     }
   }
 }
+
+/** The newest hand transcription; every later chart-format report carries its schedule months. */
+const CHART_SCHEDULE_REPORT = 'FA-Central-Valley-Status-Report-November-2026-A11Y.pdf';
+const CHART_SCHEDULE_MONTH = '2026-09';
+const CHART_ROW_SCHEDULE: ReadonlyMap<string, CvsrRowSchedule> = new Map(
+  expandTranscribedRows(TRANSCRIBED_ROWS[CHART_SCHEDULE_REPORT]).map((row) => [
+    chartRowKey(row.cp, row.kind, row.location),
+    {
+      table: row.table,
+      footnote: row.footnote,
+      ...(row.start ? { start: row.start } : {}),
+      ...(row.finish ? { finish: row.finish } : {}),
+    },
+  ]),
+);
+
+/**
+ * Rows the Authority first counted complete after `CHART_SCHEDULE_MONTH`, keyed by
+ * `chartRowKey`, with the data month of the report that announced it. The charts print
+ * no finish month, so this reviewed entry is the only date such a completion has. A row
+ * without one still ingests and shows complete from its data month; it carries no dated
+ * evidence line until it is added here, and the next report's ingest then emits it.
+ */
+const CHART_COMPLETION_MONTHS: Readonly<Record<string, string>> = {
+  // December 2026 report, p. 6: "Two structures were completed … (Hanford Viaduct and Houston Ave)".
+  [chartRowKey('CP2-3', 'structure', 'Hanford Viaduct')]: '2026-10',
+  [chartRowKey('CP2-3', 'structure', 'Houston Ave')]: '2026-10',
+};
 
 
 function reportMetadata(file: string): ReviewedCvsrReport | undefined {
@@ -931,9 +968,15 @@ async function parsePdf(
       )
     : parseProgressMetrics(text, dataMonth)) as Record<CvsrPackage, PackageMetrics>;
   const transcribed = TRANSCRIBED_ROWS[reportFile];
+  const charted = transcribed
+    ? null
+    : parseChartRowProgress(text, dataMonth, reportFile, CHART_ROW_SCHEDULE, CHART_COMPLETION_MONTHS);
+  if (charted && dataMonth <= CHART_SCHEDULE_MONTH) {
+    throw new Error(`${reportFile}: a chart-format report for ${dataMonth} cannot carry the ${CHART_SCHEDULE_MONTH} schedule register backwards; it needs its own TRANSCRIBED_ROWS entry`);
+  }
   const rowProgress = (transcribed
     ? expandTranscribedRows(transcribed)
-    : parseRowProgress(text, reportFile, (kind, label) =>
+    : charted?.rows ?? parseRowProgress(text, reportFile, (kind, label) =>
       kind === 'structure'
         ? Boolean(CVSR_ROW_CROSSWALK[label]) || NAMED_STRUCTURE_ROW_LABELS.has(label)
         : Boolean(CVSR_GUIDEWAY_CROSSWALK[label]) || guidewayByLabel.has(label))
@@ -941,7 +984,12 @@ async function parsePdf(
     const alias = row.kind === 'structure' ? CVSR_STRUCTURE_LABEL_ALIASES[row.location] : undefined;
     return alias ? { ...row, location: alias } : row;
   });
-  if (transcribed) assertTranscribedRows(reportFile, rowProgress, perPackage, transcribed.viaductMiles);
+  const viaductMiles = transcribed?.viaductMiles ?? charted?.viaductMiles;
+  if (viaductMiles) assertTranscribedRows(reportFile, rowProgress, perPackage, viaductMiles);
+  const undated = rowProgress.filter((row) => row.completionUndated).map((row) => row.location);
+  if (undated.length > 0) {
+    console.warn(`${reportFile}: counted complete with no registered completion month, so no dated evidence yet (CHART_COMPLETION_MONTHS): ${undated.join(', ')}`);
+  }
   const segmentIdsFor = (row: CvsrRowProgress): readonly string[] => {
     if (row.kind === 'structure') return CVSR_ROW_CROSSWALK[row.location] ? [CVSR_ROW_CROSSWALK[row.location]] : [];
     const reviewed = CVSR_GUIDEWAY_CROSSWALK[row.location];
@@ -984,7 +1032,10 @@ async function parsePdf(
       table: rows.every((row) => row.table === 'completed') ? 'completed' : 'underway',
     };
   }
-  if (dataMonth >= '2026-04' && rowProgress.length > 0) {
+  if (dataMonth >= '2026-04' && rowProgress.length === 0) {
+    throw new Error(`${reportFile}: no per-location rows found, neither Underway/Completed tables nor "Location -- Percentage Complete" charts`);
+  }
+  if (dataMonth >= '2026-04') {
     const resolvedStructures = rowProgress.filter(
       (row) => row.kind === 'structure' && CVSR_ROW_CROSSWALK[row.location],
     ).length;
@@ -1001,6 +1052,7 @@ async function parsePdf(
       || row.finish > dataMonth
       || (row.completion !== 1 && row.footnote !== 'substantially_complete')
       || row.footnote === 'partially_open'
+      || row.completionUndated
       || !reportUrl
     ) return [];
     const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -1296,8 +1348,11 @@ type DiscoveredReport = { file: string; url: string; publishedAt?: string };
  * `FA-Central-Valley-Status-Report-July-2026-A11Y.pdf`, which only the phrase returns.
  * If neither term answers with JSON, the committee index is scraped once as a fallback;
  * if that is also unusable the run is told discovery is unavailable and ends quietly.
- * That page carries intermittent bot protection, and a blocked read is weather — it is
- * never retried, and no header is rotated to work around it.
+ * The media API and that page sit behind bot protection that challenges by network, not
+ * by User-Agent: a workstation typically gets the challenge page (the media API also for
+ * a browser-like string, checked 2026-12), a CI runner usually gets through, and the exact
+ * PDF URLs are served either way. A blocked read is weather: it is never retried and no
+ * header is changed to get past it. `--url` ingests a report whose URL is already known.
  */
 async function discoverReports(): Promise<DiscoveredReport[]> {
   const after = new Date(Date.now() - DISCOVERY_WINDOW_DAYS * 86_400_000).toISOString();
@@ -1356,7 +1411,8 @@ async function discoverReports(): Promise<DiscoveredReport[]> {
  * `--parse` rebuilds `parsed-snapshots.json` from every PDF on disk, which a CI checkout
  * does not have; this mode merges one new observation into the committed artifact
  * instead. `--ingest --file <name>` skips discovery and download and merges an
- * already-local report. The `cvsr-ingested:`, `cvsr-overdue:` and
+ * already-local report. `--ingest --url <report URL>` skips discovery and downloads that
+ * one exact report. The `cvsr-ingested:`, `cvsr-overdue:` and
  * `cvsr: discovery unavailable` lines are a stdout contract with
  * `.github/workflows/ingest-cvsr.yml`; keep them exact.
  */
@@ -1375,6 +1431,10 @@ async function ingestCvsr(): Promise<void> {
   if (fileFlag !== -1 && (!requested || requested.startsWith('--'))) {
     throw new Error('--file requires the name of a report already present in data/raw/cvsr');
   }
+  const urlFlag = process.argv.indexOf('--url');
+  const requestedUrl = urlFlag === -1 ? undefined : process.argv[urlFlag + 1];
+  if (urlFlag !== -1 && !requestedUrl) throw new Error('--url requires the exact report URL');
+  if (requested && requestedUrl) throw new Error('--file and --url are mutually exclusive');
 
   const skipList = new Set(
     (process.env.HSR_CVSR_SKIP ?? '').split(',').map((entry) => entry.trim()).filter(Boolean),
@@ -1387,10 +1447,14 @@ async function ingestCvsr(): Promise<void> {
     const url = registry[requested]?.url ?? reportMetadata(requested)?.reportUrl;
     if (!url) {
       throw new Error(
-        `${requested}: no report-urls.json entry and no reviewed-report citation; run \`npm run resolve:cvsr-urls\` first`,
+        `${requested}: no report-urls.json entry and no reviewed-report citation; run \`npm run resolve:cvsr-urls\` first, or ingest it with \`--url <report URL>\``,
       );
     }
     candidates = [{ file: requested, url }];
+  } else if (requestedUrl) {
+    const file = reportFileFromUrl(requestedUrl);
+    if (!CVSR_CANDIDATE.test(file)) throw new Error(`${file}: not a Central Valley Status Report filename`);
+    candidates = [{ file, url: requestedUrl }];
   } else {
     const ingestedFiles = ingestedReportFiles(
       snapshots,
@@ -1405,7 +1469,8 @@ async function ingestCvsr(): Promise<void> {
         && !skipList.has(report.file))
       .sort((a, b) => (a.publishedAt ?? '').localeCompare(b.publishedAt ?? ''));
     console.log(`CVSR discovery: ${discovered.length} upstream PDFs in window, ${candidates.length} new`);
-
+  }
+  if (!requested) {
     for (const report of candidates) {
       await throttle();
       const response = await fetch(report.url, { headers: { 'User-Agent': USER_AGENT } });
@@ -1572,7 +1637,7 @@ async function ingestCvsr(): Promise<void> {
  *    Content-Length) equals the local byte size; and SHA-256 of the returned prefix
  *    equals SHA-256 of the local file's first 262144 bytes. An unverified URL is never
  *    added to the byte-verified registry.
- * 5. `wp-json` and HTML pages are Incapsula-gated and are never requested. A `404` is the
+ * 5. This mode never requests `wp-json` or HTML pages; only `--ingest` discovery does. A `404` is the
  *    site's ordinary not-found answer: the URL is wrong, or the Authority retired an old
  *    upload. Either way it is a miss, the file is reported unresolved, and the run still
  *    succeeds — an absent report is a fact about the site, not a failure.

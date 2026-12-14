@@ -11,6 +11,14 @@
 /** Every reviewed CVSR report is 1.5–3 MB; anything near this floor is not a report. */
 export const MIN_PDF_BYTES = 100_000;
 
+/** Filename of one exact published report URL; anything else is refused before a request is made. */
+export function reportFileFromUrl(url: string): string {
+  if (!/^https:\/\/hsr\.ca\.gov\/wp-content\/uploads\/[^?#\s]+\.pdf$/i.test(url)) {
+    throw new Error(`--url takes one exact report URL (https://hsr.ca.gov/wp-content/uploads/….pdf), not ${url}`);
+  }
+  return decodeURIComponent(url.slice(url.lastIndexOf('/') + 1));
+}
+
 /** `%PDF-`, the header every PDF begins with. */
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const;
 

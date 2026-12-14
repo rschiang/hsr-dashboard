@@ -28,6 +28,11 @@ export type CvsrRowProgress = {
   completion: number | null;
   monthlyProgress: number | null;
   quote: string;
+  /**
+   * Chart-format rows only: the report counts the row complete, but neither it nor the
+   * completion register dates that. `finish` is then still the last published forecast.
+   */
+  completionUndated?: true;
 };
 
 /** Published span appended to guideway labels, e.g. `Fowler Ave to Davis Ave (1.35 Miles)`. */
@@ -150,6 +155,144 @@ export function parseRowProgress(
     }
   }
   return rows;
+}
+
+/** What a chart-format report no longer prints for a row, carried from the last reviewed transcription. */
+export type CvsrRowSchedule = {
+  table: CvsrRowTable;
+  start?: string;
+  finish?: string;
+  footnote: CvsrRowProgress['footnote'];
+};
+
+export function chartRowKey(cp: CvsrPackage, kind: CvsrRowKind, location: string): string {
+  return `${cp}|${kind}|${location}`;
+}
+
+const CHART_PAGE = /^CP\s*(1|2[-–]3|4)\s*[–—-]\s*Construction Progress:\s*(Structures|Guideway Miles)\b/i;
+const CHART_ROW = /^(?<location>\S.*?)(?:\s*\(\d+(?:\.\d+)?\s*Miles?\))?\s+--\s+(?<pct>\d+(?:\.\d+)?)%$/;
+
+/**
+ * Parses the per-location charts the Authority has published since the October 2026
+ * report in place of its Underway/Completed tables. The chart text gives each row's
+ * label, span and percentage. The completed/underway split is the report's own printed
+ * rule: complete at 100%, or above the `greater than N%` threshold a package prints
+ * unless the report names the row an exception. A row the register already holds
+ * complete stays complete. Schedule months, which the charts do not print, come from
+ * `schedule`; a row first counted complete after it takes its completion month from
+ * `completionMonths`, and is flagged `completionUndated` while that has no entry.
+ * Returns null when the text carries no chart rows. Throws when the charts and the
+ * register disagree about which rows exist, or an exception names no row; the caller
+ * checks the split against the package counts the report prints.
+ */
+export function parseChartRowProgress(
+  text: string,
+  dataMonth: string,
+  reportFile: string,
+  schedule: ReadonlyMap<string, CvsrRowSchedule>,
+  completionMonths: Readonly<Record<string, string>>,
+): { rows: CvsrRowProgress[]; viaductMiles: Partial<Record<CvsrPackage, number>> } | null {
+  type Group = {
+    cp: CvsrPackage;
+    kind: CvsrRowKind;
+    threshold: number | null;
+    exceptions: string[];
+    rows: Array<{ location: string; completion: number; quote: string }>;
+  };
+  const groups = new Map<string, Group>();
+  const viaductMiles: Partial<Record<CvsrPackage, number>> = {};
+  let group: Group | undefined;
+  // An exception list that wraps runs on until the line that ends its sentence.
+  let exceptionList: string | undefined;
+  for (const line of normalizeCvsrText(text).split(/\r?\n/).map((entry) => entry.trim())) {
+    const heading = CHART_PAGE.exec(line);
+    if (heading) {
+      const cp: CvsrPackage = heading[1] === '1' ? 'CP1' : heading[1] === '4' ? 'CP4' : 'CP2-3';
+      const kind: CvsrRowKind = heading[2].toLowerCase() === 'structures' ? 'structure' : 'guideway';
+      const key = `${cp}|${kind}`;
+      group = groups.get(key);
+      if (!group) {
+        group = { cp, kind, threshold: null, exceptions: [], rows: [] };
+        groups.set(key, group);
+      }
+      exceptionList = undefined;
+      continue;
+    }
+    if (/^--\s*\d+\s+of\s+\d+\s*--$/.test(line)) {
+      group = undefined;
+      exceptionList = undefined;
+      continue;
+    }
+    if (!group) continue;
+    if (exceptionList === undefined) {
+      const opening = /are the exception:\s*(.*)$/i.exec(line);
+      if (opening) exceptionList = opening[1];
+    } else {
+      exceptionList = `${exceptionList} ${line}`;
+    }
+    if (exceptionList !== undefined) {
+      if (exceptionList.endsWith('.')) {
+        group.exceptions.push(
+          ...exceptionList.slice(0, -1).split(/\s*,\s*(?:and\s+)?|\s+and\s+/).map((label) => label.trim()).filter(Boolean),
+        );
+        exceptionList = undefined;
+      }
+      continue;
+    }
+    const row = CHART_ROW.exec(line);
+    if (row?.groups) {
+      group.rows.push({ location: row.groups.location, completion: Number(row.groups.pct) / 100, quote: line });
+      continue;
+    }
+    const threshold = /Substantially completed \(greater than (\d+(?:\.\d+)?)%\)/i.exec(line);
+    if (threshold) group.threshold = Number(threshold[1]) / 100;
+    // The report has spelled it both `approx.` and `appox.`.
+    const viaduct = /includes\s+app?r?ox\.?\s*(\d+(?:\.\d+)?)\s+miles of Type 1 structures/i.exec(line);
+    if (viaduct) viaductMiles[group.cp] = Number(viaduct[1]);
+  }
+  const charted = [...groups.values()].filter((entry) => entry.rows.length > 0);
+  if (charted.length === 0) return null;
+
+  const rows: CvsrRowProgress[] = [];
+  const seen = new Set<string>();
+  for (const { cp, kind, threshold, exceptions, rows: chartRows } of charted) {
+    const strangers = exceptions.filter((label) => !chartRows.some((row) => row.location === label));
+    if (strangers.length > 0) {
+      throw new Error(`${reportFile}: ${cp} ${kind} completion exceptions name no chart row: ${strangers.join(', ')}`);
+    }
+    for (const { location, completion, quote } of chartRows) {
+      const key = chartRowKey(cp, kind, location);
+      const carried = schedule.get(key);
+      if (!carried) throw new Error(`${reportFile}: chart row "${location}" (${cp} ${kind}) is not in the schedule register`);
+      if (seen.has(key)) throw new Error(`${reportFile}: chart row "${location}" (${cp} ${kind}) appears twice`);
+      seen.add(key);
+      const month = completionMonths[key];
+      const registered = carried.table === 'completed' || (month !== undefined && month <= dataMonth);
+      const completed = registered
+        || completion >= 1
+        || (threshold !== null && completion > threshold && !exceptions.includes(location));
+      const sinceRegister = completed && carried.table !== 'completed';
+      const finish = sinceRegister && registered ? month : carried.finish;
+      rows.push({
+        cp,
+        kind,
+        table: completed ? 'completed' : 'underway',
+        location,
+        footnote: sinceRegister ? (completion < 1 ? 'substantially_complete' : null) : carried.footnote,
+        ...(carried.start ? { start: carried.start } : {}),
+        ...(finish ? { finish } : {}),
+        completion,
+        monthlyProgress: null,
+        quote,
+        ...(completed && !registered ? { completionUndated: true as const } : {}),
+      });
+    }
+  }
+  const absent = [...schedule.keys()].filter((key) => !seen.has(key));
+  if (absent.length > 0) {
+    throw new Error(`${reportFile}: schedule register rows missing from the charts: ${absent.join(', ')}`);
+  }
+  return { rows, viaductMiles };
 }
 
 const PACKAGE_LABELS: Record<CvsrPackage, string> = {
@@ -688,14 +831,36 @@ export function parseParcelPair(text: string, cp: CvsrPackage): CountPair | null
 }
 
 /**
+ * The sentence stating the CP 1-4 delivery total, however the report words it: a line
+ * with `All required … parcels … delivered` carrying exactly one `N of M`. `quote` runs
+ * from `All required` to the later of the pair and the word `delivered`.
+ */
+function programParcelSentence(text: string): { pair: CountPair; quote: string } | null {
+  for (const line of text.split(/\r?\n/)) {
+    const start = line.search(/All required\b/i);
+    if (start === -1) continue;
+    const sentence = line.slice(start);
+    const delivered = /\bdelivered\b/i.exec(sentence);
+    if (!delivered || !/\bparcels\b/i.test(sentence)) continue;
+    const pairs = [...sentence.matchAll(/([0-9][0-9,]*)\s+of\s+([0-9][0-9,]*)/g)];
+    if (pairs.length !== 1) return null;
+    const [pair] = pairs;
+    const end = Math.max(pair.index + pair[0].length, delivered.index + delivered[0].length);
+    return {
+      pair: validateCountPair({ delivered: integer(pair[1]), total: integer(pair[2]) }, 'program parcels'),
+      quote: sentence.slice(0, end),
+    };
+  }
+  return null;
+}
+
+/**
  * Cumulative parcels delivered to the design-builder as the report states it for
  * CP 1-4. Recorded only when the report prints the pair itself; package tables are
  * never summed into it.
  */
 export function parseProgramParcelDelivery(text: string): CountPair | null {
-  const match = /All required parcels have been delivered\s*[\u2014\u2013-]\s*([0-9,]+)\s+of\s+([0-9,]+)/i.exec(text);
-  if (!match) return null;
-  return validateCountPair({ delivered: integer(match[1]), total: integer(match[2]) }, 'program parcels');
+  return programParcelSentence(text)?.pair ?? null;
 }
 
 /** First data month whose reports stop printing the per-package parcel split. */
@@ -738,10 +903,11 @@ export function derivePinnedParcels(
   if (own.length > 0) {
     throw new Error(`${reportFile}: ${own.join(', ')} publishes its own parcel split but the other packages do not`);
   }
-  const programPin = parseProgramParcelDelivery(text);
-  if (!programPin) {
+  const program = programParcelSentence(text);
+  if (!program) {
     throw new Error(`${reportFile}: a pinned parcel split needs this report's own program total, which it does not publish`);
   }
+  const programPin = program.pair;
   const delivered = CVSR_PACKAGES.reduce((sum, cp) => sum + PINNED_PARCEL_SPLIT[cp].delivered, 0);
   const total = CVSR_PACKAGES.reduce((sum, cp) => sum + PINNED_PARCEL_SPLIT[cp].total, 0);
   if (programPin.delivered !== delivered || programPin.total !== total) {
@@ -753,7 +919,7 @@ export function derivePinnedParcels(
   return {
     values: { ...PINNED_PARCEL_SPLIT },
     detail: detail
-      ?? `This report (data through ${MONTH_NAMES[Number(month) - 1]} ${year}) prints no package parcel split and restates the completed program total, "All required parcels have been delivered \u2014 2,288 of 2,288". The separate values are sourced from June 2026 report (data through April 2026) which publishes that same total.`,
+      ?? `This report (data through ${MONTH_NAMES[Number(month) - 1]} ${year}) prints no package parcel split and restates the completed program total, "${program.quote}". The separate values are sourced from June 2026 report (data through April 2026) which publishes that same total.`,
   };
 }
 

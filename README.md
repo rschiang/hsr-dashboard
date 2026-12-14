@@ -26,7 +26,7 @@ A date scrubber replays the available history. The strip can use either physical
 - Distance-proportional and difficulty-proportional strip widths.
 - Linked hover and selection between the strip chart and map.
 
-ROW and utilities remain at construction-package granularity and are never painted onto individual miles. Since the March-2026-data report, the CVSR also publishes per-row structure and guideway progress; the dashboard reads those rows as segment-level numeric observations. From the October-2026 report (August 2026 data) the Authority publishes those rows as charts without the completed/underway split or schedule dates; the rows of each such data month (August and September 2026 so far) are transcribed by hand in `TRANSCRIBED_ROWS` (`scripts/fetch-cvsr.ts`) and checked at ingest against the package counts the same report prints.
+ROW and utilities remain at construction-package granularity and are never painted onto individual miles. Since the March-2026-data report, the CVSR also publishes per-row structure and guideway progress; the dashboard reads those rows as segment-level numeric observations. From the October-2026 report (August 2026 data) the Authority publishes those rows as charts without the completed/underway split or schedule dates; the August and September 2026 data months are transcribed by hand in `TRANSCRIBED_ROWS` (`scripts/fetch-cvsr.ts`). From October 2026 data on, `parseChartRowProgress` (`scripts/lib/cvsr-parser.ts`) reads the chart text, applies the completion rule the report prints beside the charts, and carries schedule months from the last transcription. Either way the rows are checked at ingest against the package counts the same report prints.
 
 CVSR row tables are numeric Authority observations and can supply a published percentage. News releases and narrative CVSR quotes remain categorical evidence: they can resolve a named structure to under construction or structure complete but never manufacture a missing percentage.
 
@@ -52,7 +52,7 @@ Reviewed CVSR row pairings live in [`src/data/cvsr-row-crosswalk.ts`](src/data/c
 
 | Tier | Meaning | Resolution |
 |---|---|---|
-| 1 | Observed metrics parsed from monthly Central Valley Status Reports | Package metrics for all 91 months; per-segment observations for seven reports: June 2026 (March 2026 data, 78 segments), June 24, 2026 (April 2026 data, 98 segments), July 2026 (May 2026 data, 98 segments), August 2026 (June 2026 data, 98 segments), September 2026 (July 2026 data, 98 segments), October 2026 (August 2026 data, 98 segments, hand-transcribed), and November 2026 (September 2026 data, 98 segments, hand-transcribed); the same reports carry rows for 43 named structures (25 in the March data) |
+| 1 | Observed metrics parsed from monthly Central Valley Status Reports | Package metrics for all 92 months; per-segment observations for eight reports: June 2026 (March 2026 data, 78 segments), June 24, 2026 (April 2026 data, 98 segments), July 2026 (May 2026 data, 98 segments), August 2026 (June 2026 data, 98 segments), September 2026 (July 2026 data, 98 segments), October 2026 (August 2026 data, 98 segments, hand-transcribed), November 2026 (September 2026 data, 98 segments, hand-transcribed), and December 2026 (October 2026 data, 98 segments, read from chart text); the same reports carry rows for 43 named structures (25 in the March data) |
 | 2 | The BuildHSR ArcGIS progress layer's present state, dated by the layer's own last edit | Only the segments no CVSR row covers |
 
 **CVSR is the replay spine.** This is a ten-year program and monthly granularity sits comfortably against it. The status reports are the stable record: a published data month, a fixed PDF that can be re-read years later, and a correction trail when the Authority restates a figure. ArcGIS is realtime and therefore volatile — it can regress or blank out between reads, and none of it is archived. Every ArcGIS value is dated by the layer's last edit, never by the poll: a poll proves the server answered, not that the Authority reviewed a status.
@@ -76,7 +76,7 @@ src/lib/                    Milepost, status, and weighting models
 src/components/             Strip chart, map, scrubber, legend, citations
 public/data/                Committed dashboard artifacts
 data/raw/arcgis/            Cached source API responses
-data/raw/cvsr/              Manually acquired CVSR PDFs and parsed snapshots
+data/raw/cvsr/              CVSR PDFs (local only) and parsed snapshots
 .github/workflows/          Static deployment and scheduled data refresh
 ```
 
@@ -115,7 +115,14 @@ The pipeline writes static artifacts under `public/data/`. Raw ArcGIS responses 
 
 ### Central Valley Status Reports
 
-CVSR acquisition is deliberately human-in-the-loop because `hsr.ca.gov` may present bot protection. This project does not evade that protection.
+The historical CVSR corpus and the other reference PDFs were collected by hand when the project was first built. Each monthly report since is picked up automatically with as little load on `hsr.ca.gov` as possible: one check of the Authority's media index for a new upload, then one download of that report's exact URL, under a fixed User-Agent at one request per second, with no attempt to get past the site's bot protection. That protection gates the media search API and the committee index page by network, not by User-Agent: from a workstation both answer with a challenge page (the media API did so for a browser-like string too, and bare `curl` is challenged even on a PDF), while the scripts are served the exact PDF URLs. So a local run usually cannot discover a report, but it can be handed the URL:
+
+```bash
+npm run ingest:cvsr -- --url <report PDF URL>   # one request for that exact report, then merge it
+npm run fetch                                   # rebuild public/data
+```
+
+If even the exact URL is challenged, download the PDF in a browser into `data/raw/cvsr/` and rebuild from the local corpus:
 
 ```bash
 npm run fetch:cvsr   # produce/update the download manifest
@@ -126,9 +133,9 @@ npm run fetch        # rebuild public/data/history.json
 
 The parser keys snapshots by the report's **data month**, not its publication month, preserves changing denominators, and maps counts by semantic table labels rather than fixed column positions. It exits nonzero after writing diagnostics if a present report or required published metric cannot be parsed.
 
-`npm run ingest:cvsr` is the incremental path CI uses. It discovers reports published in the last 180 days, downloads one that is new, and merges it into `data/raw/cvsr/parsed-snapshots.json` without rebuilding from the local corpus, so no PDFs are needed on the runner. Add `-- --file <name>` to merge a report already sitting in `data/raw/cvsr/`. A PDF that a CI run downloaded is attached to the run as the `cvsr-report` artifact; archive it into the local corpus.
+`npm run ingest:cvsr` is the incremental path CI uses. It discovers reports published in the last 180 days, downloads one that is new, and merges it into `data/raw/cvsr/parsed-snapshots.json` without rebuilding from the local corpus, so no PDFs are needed on the runner. Add `-- --file <name>` to merge a report already sitting in `data/raw/cvsr/`. `-- --url <report PDF URL>` skips discovery and fetches that one report. A PDF that a CI run downloaded and merged is attached to the run as the `cvsr-report` artifact; archive it into the local corpus.
 
-`data/raw/cvsr/parsed-snapshots.json` and `public/data/history.json` carry an explicit inventory from March 2019 through September 2026. It distinguishes reports not downloaded, reports not located, metrics the source did not publish, and parser failures. Missing months are not filled from later or earlier reports; the dashboard labels the gap and links the exact report when known.
+`data/raw/cvsr/parsed-snapshots.json` and `public/data/history.json` carry an explicit inventory from March 2019 through October 2026. It distinguishes reports not downloaded, reports not located, metrics the source did not publish, and parser failures. Missing months are not filled from later or earlier reports; the dashboard labels the gap and links the exact report when known.
 
 ### Monthly checklist
 
@@ -146,10 +153,14 @@ silently gone stale before.
    data month.
 4. The counts in this README still hold: the tier-1 resolution cell (months, and which reports carry
    per-segment rows) and the inventory coverage range above.
-5. The report still prints its per-location `Structures/Guideways - Underway/Completed` tables. If
-   it does, no transcription is needed and the **Per-location rows** note in
-   `src/components/Notes.tsx` should be removed once no displayed month depends on it. If it
-   publishes charts instead, extend `TRANSCRIBED_ROWS` in `scripts/fetch-cvsr.ts` for that report.
+5. The per-location rows still reconcile. A report printing `Structures/Guideways - Underway/Completed`
+   tables or `Location -- Percentage Complete` charts ingests unattended, and the ingest fails if a
+   chart label is missing from the schedule register, a printed exception names no row, or the rows
+   stop matching the package counts. If the ingest log lists rows `counted complete with no
+   registered completion month`, add them to `CHART_COMPLETION_MONTHS` in `scripts/fetch-cvsr.ts`
+   with the data month of the report that announced them; until then they show complete without a
+   dated evidence line. Remove the **Per-location rows** note in `src/components/Notes.tsx` once no
+   displayed month depends on it.
 6. The citation dates the page prints still match the artifacts:
    `jq -r '.sources[] | "\(.name) \(.dataLastEditedAt)"' data/raw/arcgis/fetch-metadata.json`
    against the `date` fields of the `arcgis_*` entries in `src/data/sources.ts`, and the `cvsr`
@@ -199,4 +210,4 @@ Vite builds the site under the `/hsr-dashboard/` base path. GitHub Actions publi
 - Historical schedule reconstruction and observed snapshots are never presented as the same evidence tier.
 - Missing CVSR months and metrics are never silently carried forward.
 - Every displayed official figure needs a resolvable primary-source citation.
-- CVSR bot protection is never bypassed.
+- CVSR bot protection is never bypassed; requesting a report's exact URL or checking the index for a new upload is ordinary use, not a bypass.

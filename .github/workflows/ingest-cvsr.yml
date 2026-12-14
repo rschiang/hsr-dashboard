@@ -227,14 +227,15 @@ jobs:
           $(tail -30 /tmp/ingest.log)
           \`\`\`
 
-          Manual runbook, run beside the local PDF corpus:
+          Once the cause is fixed, ingest the report by its URL:
 
           \`\`\`bash
-          npm run fetch:cvsr   # produce/update the download manifest
-          # Place downloaded PDFs in data/raw/cvsr/
-          npm run parse:cvsr   # parse local PDFs; performs no network requests
+          npm run ingest:cvsr -- --url ${URL:-<report PDF URL>}
           npm run fetch        # rebuild public/data/history.json
           \`\`\`
+
+          If the host challenges that request, download the PDF in a browser into
+          \`data/raw/cvsr/\` beside the local corpus and run \`npm run parse:cvsr\` instead.
 
           Close this issue as **not planned** to hold the report out of every future
           discovery run. Closing it as completed (for example through a fixing PR) lets

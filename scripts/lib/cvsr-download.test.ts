@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MIN_PDF_BYTES, assertPdfResponse } from './cvsr-download';
+import { MIN_PDF_BYTES, assertPdfResponse, reportFileFromUrl } from './cvsr-download';
 
 const FILE = 'FA-Central-Valley-Status-Report-July-2026-A11Y.pdf';
 const URL = `https://hsr.ca.gov/wp-content/uploads/2026/07/${FILE}`;
@@ -53,6 +53,23 @@ test('rejects a PDF content type whose body is not a PDF', () => {
       return true;
     },
   );
+});
+
+test('accepts only one exact report URL', () => {
+  const december = 'https://hsr.ca.gov/wp-content/uploads/2026/12/FA-Central-Valley-Status-Report-December-2026-A11Y.pdf';
+  assert.equal(reportFileFromUrl(december), 'FA-Central-Valley-Status-Report-December-2026-A11Y.pdf');
+  assert.equal(
+    reportFileFromUrl('https://hsr.ca.gov/wp-content/uploads/docs/brdmeetings/2020/brdmtg_042120_FA_Central_Valley_Status_Report.pdf'),
+    'brdmtg_042120_FA_Central_Valley_Status_Report.pdf',
+  );
+  for (const url of [
+    'https://hsr.ca.gov/wp-json/wp/v2/media?search=CVSR',
+    'https://hsr.ca.gov/about/board-of-directors/finance-audit-committee/',
+    `${december}?x=1`,
+    december.replace('hsr.ca.gov', 'example.com'),
+  ]) {
+    assert.throws(() => reportFileFromUrl(url), /one exact report URL/);
+  }
 });
 
 test('rejects a truncated PDF below the size floor', () => {
